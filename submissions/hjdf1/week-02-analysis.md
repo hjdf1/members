@@ -1,6 +1,6 @@
 ---
 id: week-02-analysis
-title: 数据分析小报告
+title: 人工智能应用课程笔记
 description: 从一个真实问题出发，完成数据获取、清洗、分析和结论表达的完整闭环。
 due: "2026-12-28T23:59:59+08:00"
 status: open
