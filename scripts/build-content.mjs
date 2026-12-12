@@ -20,6 +20,7 @@ const publicAssignments = assignments
     status: assignment.status,
     order: assignment.order,
     maxCharacters: assignment.maxCharacters,
+    submissionKind: assignment.submissionKind,
     instructionsMarkdown: assignment.instructionsMarkdown,
     submissionCount: submissions.filter((submission) => submission.assignment === assignment.id).length,
   }));

@@ -10,6 +10,7 @@ export const SUBMISSION_DIR = path.join(ROOT, "submissions");
 const ASSIGNMENT_STATUSES = new Set(["open", "closed", "draft"]);
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const GITHUB_PATTERN = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
+const REPOSITORY_NAME_PATTERN = /^[a-z\d][a-z\d._-]{0,99}$/i;
 const STUDENT_ID_PATTERN = /^2026\d{9}$/;
 export const MAX_SUBMISSION_BYTES = 200 * 1024;
 
@@ -132,6 +133,9 @@ export async function loadAssignments() {
     ) {
       errors.push("maxCharacters 必须是正整数");
     }
+    if (data.submissionKind !== undefined && data.submissionKind !== "repository") {
+      errors.push("submissionKind 当前只支持 repository");
+    }
     if (markdown.body.length < 20) {
       errors.push("作业说明正文不能少于 20 个字符");
     }
@@ -211,6 +215,9 @@ export async function loadSubmissions(assignments) {
         `作业正文不能超过 ${assignment.maxCharacters} 字（当前 ${characterCount} 字，不含空白）`,
       );
     }
+    if (assignment?.submissionKind === "repository") {
+      errors.push(...validateLearningNotesProject(data));
+    }
 
     if (isValidStudentId(data.studentId)) {
       const normalizedGithub = String(data.github).toLowerCase();
@@ -252,6 +259,9 @@ export async function loadSubmissions(assignments) {
       submittedAt: new Date(data.submittedAt).toISOString(),
       path: relative,
       bodyMarkdown: markdown.body,
+      repositoryName: data.repositoryName,
+      repositoryUrl: data.repositoryUrl,
+      pagesUrl: data.pagesUrl,
     });
   }
 
@@ -281,6 +291,129 @@ export function countSubmissionCharacters(value) {
 
 export function isValidStudentId(value) {
   return typeof value === "string" && STUDENT_ID_PATTERN.test(value);
+}
+
+export function parseGitHubRepositoryUrl(value) {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+
+  try {
+    const url = new URL(value.trim());
+    if (
+      url.protocol !== "https:"
+      || !["github.com", "www.github.com"].includes(url.hostname.toLowerCase())
+      || url.username
+      || url.password
+      || url.search
+      || url.hash
+    ) {
+      return null;
+    }
+
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length !== 2) {
+      return null;
+    }
+
+    const github = decodeURIComponent(parts[0]);
+    const repositoryName = decodeURIComponent(parts[1]).replace(/\.git$/iu, "");
+    if (!GITHUB_PATTERN.test(github) || !REPOSITORY_NAME_PATTERN.test(repositoryName)) {
+      return null;
+    }
+    return { github, repositoryName };
+  } catch {
+    return null;
+  }
+}
+
+export function isGitHubPagesUrlForRepository(value, github, repositoryName) {
+  return getGitHubPagesUrlValidationError(value, github, repositoryName) === null;
+}
+
+export function getGitHubPagesUrlValidationError(value, github, repositoryName) {
+  if (
+    typeof value !== "string"
+    || !GITHUB_PATTERN.test(String(github))
+    || !REPOSITORY_NAME_PATTERN.test(String(repositoryName))
+  ) {
+    return "pagesUrl 中的 GitHub 用户名或仓库名称格式不正确";
+  }
+
+  try {
+    const url = new URL(value.trim());
+    const expectedHostname = `${String(github).toLowerCase()}.github.io`;
+    if (
+      url.protocol !== "https:"
+      || url.hostname.toLowerCase() !== expectedHostname
+      || url.username
+      || url.password
+    ) {
+      if (url.hostname.toLowerCase().endsWith(".github.io")) {
+        return `pagesUrl 中的 GitHub 用户名必须是 ${github}`;
+      }
+      return `pagesUrl 必须是 https://${github}.github.io/${repositoryName}/`;
+    }
+
+    const [firstPath] = url.pathname.split("/").filter(Boolean);
+    if (!firstPath) {
+      return "pagesUrl 缺少仓库名称路径";
+    }
+    if (decodeURIComponent(firstPath).toLowerCase() !== String(repositoryName).toLowerCase()) {
+      return `pagesUrl 中的仓库名称必须是 ${repositoryName}`;
+    }
+    return null;
+  } catch {
+    return `pagesUrl 必须是 https://${github}.github.io/${repositoryName}/`;
+  }
+}
+
+export function validateLearningNotesProject(data) {
+  const errors = [];
+  const github = typeof data.github === "string" ? data.github.trim() : "";
+  const repositoryName =
+    typeof data.repositoryName === "string" ? data.repositoryName.trim() : "";
+  const repositoryUrl =
+    typeof data.repositoryUrl === "string" ? data.repositoryUrl.trim() : "";
+  const pagesUrl = typeof data.pagesUrl === "string" ? data.pagesUrl.trim() : "";
+
+  if (!REPOSITORY_NAME_PATTERN.test(repositoryName)) {
+    errors.push("repositoryName 必须是有效的 GitHub 仓库名称，只填写仓库名");
+  }
+  if (!repositoryUrl) {
+    errors.push("repositoryUrl 不能为空");
+  }
+  if (!pagesUrl) {
+    errors.push("pagesUrl 不能为空");
+  }
+
+  const repository = parseGitHubRepositoryUrl(repositoryUrl);
+  if (repositoryUrl && !repository) {
+    errors.push("仓库链接必须是 https://github.com/<GitHub用户名>/<仓库名称>");
+  } else if (repository) {
+    if (github && repository.github.toLowerCase() !== github.toLowerCase()) {
+      errors.push(`仓库链接中的 GitHub 用户名必须是 ${github}`);
+    }
+    if (
+      repositoryName
+      && repository.repositoryName.toLowerCase() !== repositoryName.toLowerCase()
+    ) {
+      errors.push(`仓库链接中的仓库名称必须是 ${repositoryName}`);
+    }
+  }
+
+  if (pagesUrl) {
+    const pagesError = getGitHubPagesUrlValidationError(
+      pagesUrl,
+      github,
+      repositoryName,
+    );
+    if (pagesError) {
+      errors.push(pagesError);
+    }
+  }
+
+  return errors;
 }
 
 export function isMaintainerAssociation(association) {

@@ -6,8 +6,11 @@ import {
   countSubmissionCharacters,
   isValidStudentId,
   loadAssignments,
+  loadSubmissions,
+  validateLearningNotesProject,
 } from "./course-data.mjs";
 import { normalizeIssueFormValue, parseIssueForm } from "./issue-forms.mjs";
+import { getPublicRepositoryError } from "./repository-validation.mjs";
 
 const token = process.env.SUBMISSION_BOT_TOKEN || process.env.GITHUB_TOKEN;
 const usesExternalBotToken = Boolean(process.env.SUBMISSION_BOT_TOKEN);
@@ -16,6 +19,13 @@ const eventPath = process.env.GITHUB_EVENT_PATH;
 const apiBase = `https://api.github.com/repos/${repository}`;
 const githubUsernamePattern = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
 const resultMarker = "<!-- d2rs-issue-result -->";
+const registrationLabels = [
+  "GitHub 用户名",
+  "姓名或公开昵称",
+  "学号（唯一用户 ID）",
+  "课程背景或学习目标（可选）",
+  "登记确认",
+];
 
 if (!token || !repository || !eventPath) {
   throw new Error("缺少 GITHUB_TOKEN、GITHUB_REPOSITORY 或 GITHUB_EVENT_PATH");
@@ -101,13 +111,6 @@ async function validateUniqueRegistration(studentId) {
   if (!isValidStudentId(studentId)) {
     return;
   }
-  const registrationLabels = [
-    "GitHub 用户名",
-    "姓名或公开昵称",
-    "学号（唯一用户 ID）",
-    "课程背景或学习目标（可选）",
-    "登记确认",
-  ];
   const registrations = await github("/issues?state=all&labels=registration&per_page=100");
 
   for (const registration of registrations) {
@@ -128,6 +131,42 @@ async function validateUniqueRegistration(studentId) {
       );
     }
   }
+}
+
+async function getRegisteredIdentity(githubLogin) {
+  const registrations = await github("/issues?state=all&labels=registration&per_page=100");
+  const registration = registrations.find(
+    (item) => item.user.login.toLowerCase() === githubLogin.toLowerCase(),
+  );
+
+  if (registration) {
+    const fields = parseIssueForm(registration.body ?? "", registrationLabels);
+    const studentId = getField(fields, "学号（唯一用户 ID）");
+    const studentName = getField(fields, "姓名或公开昵称");
+    if (isValidStudentId(studentId) && studentName.length >= 2) {
+      return { registration, studentId, studentName };
+    }
+    throw new Error(
+      `成员登记 Issue #${registration.number} 中的学号或姓名无效，请先更正登记信息。`,
+    );
+  }
+
+  const assignments = await loadAssignments();
+  const submissions = await loadSubmissions(assignments);
+  const previous = submissions.find(
+    (submission) => submission.github.toLowerCase() === githubLogin.toLowerCase(),
+  );
+  if (previous) {
+    return {
+      registration: null,
+      studentId: previous.studentId,
+      studentName: previous.studentName,
+    };
+  }
+
+  throw new Error(
+    "没有找到你的课程成员信息。请先提交“课程成员登记”Issue，再重新编辑本次学习笔记 Issue。",
+  );
 }
 
 async function processRegistration(fields) {
@@ -213,67 +252,23 @@ async function validateGeneratedFile(filePath, markdown) {
   }
 }
 
-async function processHomework(fields) {
-  const { github: githubLogin, errors } = validateIdentity(fields);
-  const studentId = getStudentId(fields, errors);
-  const studentName = getField(fields, "姓名或公开昵称");
-  const title = getField(fields, "本次提交标题");
-  const assignmentId = getField(fields, "选择作业");
-  const essay = getField(fields, "作业正文");
-  const confirmation = getField(fields, "提交前确认");
-  const assignments = await loadAssignments();
-  const assignment = assignments.find((item) => item.id === assignmentId && item.status !== "draft");
-
-  if (studentName.length < 2) {
-    errors.push("姓名或公开昵称至少需要 2 个字符。");
-  }
-  if (title.length < 2) {
-    errors.push("提交标题至少需要 2 个字符。");
-  }
-  if (!assignment) {
-    errors.push("请选择一个当前已发布的作业。");
-  }
-  if (essay.length < 20) {
-    errors.push("作业正文至少需要 20 个字符。");
-  }
-  const characterCount = countSubmissionCharacters(essay);
-  if (assignment?.maxCharacters && characterCount > assignment.maxCharacters) {
-    errors.push(
-      `作业正文不能超过 ${assignment.maxCharacters} 字（当前 ${characterCount} 字）。`,
-    );
-  }
-  if (!confirmation.includes("[x]")) {
-    errors.push("请完成提交前确认。");
-  }
-
-  if (errors.length) {
-    await upsertIssueComment(
-      `### 作业还不能生成 PR\n\n${errors.map((error) => `- ${error}`).join("\n")}\n\n请直接编辑本 Issue，保存后系统会重新检查。`,
-    );
-    throw new Error("作业表单信息无效");
-  }
-
+async function publishSubmission({
+  assignment,
+  assignmentId,
+  githubLogin,
+  studentId,
+  studentName,
+  markdown,
+  details = [],
+}) {
   const filePath = `submissions/${githubLogin}/${assignmentId}.md`;
   const branch = `submission/issue-${issue.number}`;
-  const markdown = [
-    "---",
-    `assignment: ${assignmentId}`,
-    `github: ${githubLogin}`,
-    `studentId: ${JSON.stringify(studentId)}`,
-    `studentName: ${JSON.stringify(studentName)}`,
-    `title: ${JSON.stringify(title)}`,
-    `submittedAt: ${JSON.stringify(new Date(issue.updated_at).toISOString())}`,
-    "---",
-    "",
-    essay,
-    "",
-  ].join("\n");
 
   try {
     await validateGeneratedFile(filePath, markdown);
   } catch {
     await upsertIssueComment(
-      "### 自动格式校验未通过\n\n生成的文件没有通过仓库校验。请检查用户名、学号、作业选择、字数或正文后重新编辑 Issue。",
+      "### 自动格式校验未通过\n\n生成的文件没有通过仓库校验。请检查用户名、成员身份、链接或作业内容后重新编辑 Issue。",
     );
     throw new Error("生成的作业文件未通过校验");
   }
@@ -317,6 +312,7 @@ async function processHomework(fields) {
     `- 作业：${assignment.title}`,
     `- 学号：${studentId}`,
     `- 学生：${studentName} (@${githubLogin})`,
+    ...details.map((detail) => `- ${detail}`),
     `- 文件：\`${filePath}\``,
     "",
     "合并前请等待自动校验、AI 学习反馈和教师审核。",
@@ -371,7 +367,7 @@ async function processHomework(fields) {
         external_id: `issue-${issue.number}`,
         output: {
           title: "Issue 提交校验通过",
-          summary: "机器人已对照作业目录、身份、文件路径和 front matter 完成校验。",
+          summary: "机器人已对照作业目录、身份、文件路径、front matter 和公开链接完成校验。",
         },
       },
     });
@@ -391,11 +387,177 @@ async function processHomework(fields) {
       "",
       `Pull Request：[#${pullRequest.number}](${pullRequest.html_url})`,
       "",
-      "格式检查已通过；配置 AI 反馈后还会收到学习建议。教师审核合并后，作品会发布到网站。",
+      "格式检查和公开链接校验已通过；配置 AI 反馈后还会收到学习建议。教师审核合并后，作品会发布到网站。",
       "",
       "如需修改内容，直接编辑本 Issue 即可，不需要关闭或重新创建。",
     ].join("\n"),
   );
+}
+
+async function processHomework(fields) {
+  const { github: githubLogin, errors } = validateIdentity(fields);
+  const studentId = getStudentId(fields, errors);
+  const studentName = getField(fields, "姓名或公开昵称");
+  const title = getField(fields, "本次提交标题");
+  const assignmentId = getField(fields, "选择作业");
+  const essay = getField(fields, "作业正文");
+  const confirmation = getField(fields, "提交前确认");
+  const assignments = await loadAssignments();
+  const assignment = assignments.find((item) => item.id === assignmentId && item.status !== "draft");
+
+  if (studentName.length < 2) {
+    errors.push("姓名或公开昵称至少需要 2 个字符。");
+  }
+  if (title.length < 2) {
+    errors.push("提交标题至少需要 2 个字符。");
+  }
+  if (!assignment) {
+    errors.push("请选择一个当前已发布的作业。");
+  } else if (assignment.submissionKind === "repository") {
+    errors.push("该作业需要填写“人工智能应用学习笔记”专用 Issue 表单。");
+  }
+  if (essay.length < 20) {
+    errors.push("作业正文至少需要 20 个字符。");
+  }
+  const characterCount = countSubmissionCharacters(essay);
+  if (assignment?.maxCharacters && characterCount > assignment.maxCharacters) {
+    errors.push(
+      `作业正文不能超过 ${assignment.maxCharacters} 字（当前 ${characterCount} 字）。`,
+    );
+  }
+  if (!confirmation.includes("[x]")) {
+    errors.push("请完成提交前确认。");
+  }
+
+  if (errors.length) {
+    await upsertIssueComment(
+      `### 作业还不能生成 PR\n\n${errors.map((error) => `- ${error}`).join("\n")}\n\n请直接编辑本 Issue，保存后系统会重新检查。`,
+    );
+    throw new Error("作业表单信息无效");
+  }
+
+  const markdown = [
+    "---",
+    `assignment: ${assignmentId}`,
+    `github: ${githubLogin}`,
+    `studentId: ${JSON.stringify(studentId)}`,
+    `studentName: ${JSON.stringify(studentName)}`,
+    `title: ${JSON.stringify(title)}`,
+    `submittedAt: ${JSON.stringify(new Date(issue.updated_at).toISOString())}`,
+    "---",
+    "",
+    essay,
+    "",
+  ].join("\n");
+
+  await publishSubmission({
+    assignment,
+    assignmentId,
+    githubLogin,
+    studentId,
+    studentName,
+    markdown,
+  });
+}
+
+async function processLearningNotes(fields) {
+  const { github: githubLogin, errors } = validateIdentity(fields);
+  const repositoryName = getField(fields, "仓库名称");
+  const repositoryUrl = getField(fields, "仓库链接");
+  const pagesUrl = getField(fields, "公开访问链接");
+  const featureDescription = getField(fields, "特色说明");
+  const confirmation = getField(fields, "提交前确认");
+  const assignments = await loadAssignments();
+  const assignment = assignments.find(
+    (item) => item.id === "week-02-analysis" && item.submissionKind === "repository",
+  );
+
+  errors.push(
+    ...validateLearningNotesProject({
+      github: githubLogin,
+      repositoryName,
+      repositoryUrl,
+      pagesUrl,
+    }),
+  );
+  const featureCharacters = countSubmissionCharacters(featureDescription);
+  if (featureCharacters < 20) {
+    errors.push("特色说明至少需要 20 个有效字符。");
+  }
+  if (featureCharacters > 2000) {
+    errors.push(`特色说明不能超过 2000 字（当前 ${featureCharacters} 字）。`);
+  }
+  if (!confirmation.includes("[x]")) {
+    errors.push("请完成提交前确认。");
+  }
+  if (!assignment) {
+    errors.push("第二次作业尚未正确配置。");
+  }
+  if (!errors.length) {
+    const repositoryError = await getPublicRepositoryError(repositoryUrl, { token });
+    if (repositoryError) {
+      errors.push(repositoryError);
+    }
+  }
+
+  if (errors.length) {
+    await upsertIssueComment(
+      `### 项目信息还不能生成提交记录\n\n${errors.map((error) => `- ${error}`).join("\n")}\n\n请直接编辑本 Issue，保存后系统会重新检查。`,
+    );
+    throw new Error("学习笔记项目信息无效");
+  }
+
+  let identity;
+  try {
+    identity = await getRegisteredIdentity(githubLogin);
+  } catch (error) {
+    await upsertIssueComment(`### 缺少课程身份信息\n\n${error.message}`);
+    throw error;
+  }
+
+  const title = `人工智能应用学习笔记：${repositoryName}`;
+  const body = [
+    "## 项目仓库",
+    "",
+    `[${githubLogin}/${repositoryName}](${repositoryUrl})`,
+    "",
+    "## 公开访问",
+    "",
+    `[${pagesUrl}](${pagesUrl})`,
+    "",
+    "## 特色说明",
+    "",
+    featureDescription,
+  ].join("\n");
+  const markdown = [
+    "---",
+    `assignment: ${assignment.id}`,
+    `github: ${JSON.stringify(githubLogin)}`,
+    `studentId: ${JSON.stringify(identity.studentId)}`,
+    `studentName: ${JSON.stringify(identity.studentName)}`,
+    `title: ${JSON.stringify(title)}`,
+    `submittedAt: ${JSON.stringify(new Date(issue.updated_at).toISOString())}`,
+    `repositoryName: ${JSON.stringify(repositoryName)}`,
+    `repositoryUrl: ${JSON.stringify(repositoryUrl)}`,
+    `pagesUrl: ${JSON.stringify(pagesUrl)}`,
+    "---",
+    "",
+    body,
+    "",
+  ].join("\n");
+
+  await publishSubmission({
+    assignment,
+    assignmentId: assignment.id,
+    githubLogin,
+    studentId: identity.studentId,
+    studentName: identity.studentName,
+    markdown,
+    details: [
+      `仓库：${repositoryUrl}`,
+      `公开访问：${pagesUrl}`,
+    ],
+  });
 }
 
 async function main() {
@@ -423,6 +585,18 @@ async function main() {
       "登记确认",
     ]);
     await processRegistration(fields);
+    return;
+  }
+  if (labels.includes("learning-notes-project")) {
+    const fields = parseIssueForm(issue.body ?? "", [
+      "GitHub 用户名",
+      "仓库名称",
+      "仓库链接",
+      "公开访问链接",
+      "特色说明",
+      "提交前确认",
+    ]);
+    await processLearningNotes(fields);
     return;
   }
   console.log("Issue 不包含可处理的课程标签，跳过。");

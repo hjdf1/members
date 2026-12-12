@@ -15,7 +15,8 @@ jobs:
   process:
     if: >-
       contains(github.event.issue.labels.*.name, 'homework-submission') ||
-      contains(github.event.issue.labels.*.name, 'registration')
+      contains(github.event.issue.labels.*.name, 'registration') ||
+      contains(github.event.issue.labels.*.name, 'learning-notes-project')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted default branch

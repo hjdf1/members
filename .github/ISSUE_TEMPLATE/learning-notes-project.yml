@@ -1,0 +1,72 @@
+name: 人工智能应用学习笔记
+description: 登记《人工智能应用》学习笔记项目的仓库、Pages 地址和项目特色。
+title: "[学习笔记] "
+labels:
+  - learning-notes-project
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 提交学习笔记项目
+
+        请填写公开仓库和 GitHub Pages 项目网址。机器人会核对填写用户名是否与当前创建 Issue 的 GitHub 账户一致、公开仓库是否存在，并检查两个链接中的 GitHub 用户名和仓库名称是否对应；全部通过后才会创建提交记录和 Pull Request。
+
+        > Issue 内容是公开的，请勿填写手机号、邮箱、密钥或未脱敏数据。
+
+  - type: input
+    id: github_username
+    attributes:
+      label: GitHub 用户名
+      description: 必须与当前创建 Issue 的 GitHub 账户一致，不要填写 @。
+      placeholder: octocat
+    validations:
+      required: true
+
+  - type: input
+    id: repository_name
+    attributes:
+      label: 仓库名称
+      description: 只填写仓库名，不要填写用户名、域名或网址。
+      placeholder: ai-learning-notes
+    validations:
+      required: true
+
+  - type: input
+    id: repository_url
+    attributes:
+      label: 仓库链接
+      description: 正确格式为 https://github.com/<GitHub用户名>/<仓库名称>。系统会核验该公开仓库是否存在。
+      placeholder: https://github.com/<GitHub用户名>/<仓库名称>
+    validations:
+      required: true
+
+  - type: input
+    id: pages_url
+    attributes:
+      label: 公开访问链接
+      description: 正确格式为 https://<GitHub用户名>.github.io/<仓库名称>/，尖括号内容替换为实际信息。
+      placeholder: https://<GitHub用户名>.github.io/<仓库名称>/
+    validations:
+      required: true
+
+  - type: textarea
+    id: feature_description
+    attributes:
+      label: 特色说明
+      description: 简要说明笔记内容、组织方式、技术实现或最值得展示的特色。
+      placeholder: |
+        记录课程各章节的知识点、案例和个人总结，并支持全文检索……
+      render: markdown
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认 GitHub 用户名属于当前账户，仓库存在且为公开访问，Pages 链接中的用户名和仓库名称正确。
+          required: true
+        - label: 我了解校验通过后系统会创建 Pull Request，最终是否合并由教师审核决定。
+          required: true
+

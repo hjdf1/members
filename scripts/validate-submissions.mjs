@@ -10,6 +10,7 @@ import {
   loadSubmissions,
   relativePath,
 } from "./course-data.mjs";
+import { getPublicRepositoryError } from "./repository-validation.mjs";
 
 function fail(message) {
   console.error(`\n提交校验失败：\n${message}\n`);
@@ -192,6 +193,20 @@ try {
   const assignments = await loadAssignments();
   const submissions = await loadSubmissions(assignments);
   const submissionFiles = await listSubmissionFiles();
+
+  if (process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_TOKEN) {
+    for (const submission of submissions) {
+      if (!submission.repositoryUrl) {
+        continue;
+      }
+      const repositoryError = await getPublicRepositoryError(submission.repositoryUrl, {
+        token: process.env.GITHUB_TOKEN,
+      });
+      if (repositoryError) {
+        fail(`${submission.path}：${repositoryError}`);
+      }
+    }
+  }
 
   for (const file of submissionFiles) {
     const stats = await lstat(file);

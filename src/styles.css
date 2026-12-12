@@ -1731,6 +1731,13 @@ input:focus-visible {
   line-height: 1.75;
 }
 
+.composer-field textarea.project-feature-field {
+  min-height: 190px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
 .composer-field input:focus,
 .composer-field textarea:focus {
   border-color: #849e94;
@@ -1885,6 +1892,10 @@ input:focus-visible {
   padding: 11px 16px 17px;
 }
 
+.composer-secondary-actions.single-action {
+  grid-template-columns: 1fr;
+}
+
 .composer-secondary-actions button {
   min-height: 34px;
   padding: 0 8px;
@@ -1980,6 +1991,35 @@ input:focus-visible {
   border-radius: 12px;
   background: #fffefa;
   box-shadow: 0 12px 30px rgba(25, 51, 49, 0.035);
+}
+
+.project-preview {
+  min-height: 300px;
+}
+
+.project-links {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 20px 0 24px;
+  padding: 14px 16px;
+  border: 1px solid #e0e1da;
+  border-radius: 9px;
+  background: #f5f3ec;
+}
+
+.project-links span {
+  color: #8a764f;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.project-links code {
+  overflow-wrap: anywhere;
+  color: #426058;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
 }
 
 .preview-meta {

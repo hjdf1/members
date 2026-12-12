@@ -37,6 +37,23 @@ Issue 全自动模式需要 GitHub Actions 拥有创建 Pull Request 的权限�
 
 如果没有开启该权限，机器人仍会生成并校验提交分支，并在 Issue 中提供“一键创建 PR”链接，由课程维护者完成最后一步。
 
+### 第二次作业：学习笔记项目
+
+第二次作业使用独立表单收集《人工智能应用》学习笔记项目的 GitHub 用户名、仓库名称、仓库链接、GitHub Pages 网址和特色说明：
+
+<https://github.com/D2RS-2026autumn/members/issues/new?template=learning-notes-project.yml>
+
+网站上的“在线登记项目”会先实时检查以下内容，再生成预填 Issue：
+
+- 仓库链接必须是 `https://github.com/<GitHub用户名>/<仓库名称>`。
+- 公开访问链接必须是 `https://<GitHub用户名>.github.io/<仓库名称>/`。
+- 两个链接中的用户名和仓库名称必须与表单字段一致。
+- GitHub 用户名必须与当前创建 Issue 的登录账户一致。
+- 系统会通过 GitHub API 检查仓库是否存在，且必须可以公开访问。
+- 特色说明至少 20 个有效字符，最多 2000 字。
+
+Issue 工作流会再次执行相同校验。校验通过后，机器人从课程成员登记或已有提交中读取学号与公开姓名，生成 `submissions/<GitHub用户名>/week-02-analysis.md`，并创建 Pull Request。
+
 ### 熟悉 Git 的学生
 
 也可以直接复制 [`templates/submission.md`](templates/submission.md)，在 `submissions/<你的GitHub用户名>/<作业ID>.md` 创建文件并发起 PR。
@@ -74,6 +91,9 @@ submittedAt: "2026-12-01T10:00:00+08:00"
 | `studentName` | 网站上公开显示的名字，可使用昵称 |
 | `title` | 本次提交的标题 |
 | `submittedAt` | 带时区的 ISO 8601 时间，建议使用 `+08:00` |
+| `repositoryName` | 仅学习笔记项目提交需要，填写 GitHub 仓库名称 |
+| `repositoryUrl` | 仅学习笔记项目提交需要，必须是匹配用户名和仓库名称的 GitHub 链接 |
+| `pagesUrl` | 仅学习笔记项目提交需要，必须是匹配用户名和仓库名称的 `github.io` 项目网址 |
 
 ## 自动校验
 
@@ -84,6 +104,7 @@ submittedAt: "2026-12-01T10:00:00+08:00"
 - 作业 ID、路径、GitHub 用户名和 front matter 必须互相对应。
 - 学号必须唯一绑定一个 GitHub 账号，同一账号不能在不同作业之间更换学号。
 - 作业配置了 `maxCharacters` 时，正文不得超过对应字数。
+- 学习笔记项目提交会校验 GitHub 用户名、仓库名称、仓库链接和 Pages 链接是否完全对应。
 - 日期格式正确，正文不为空，文件不超过 200 KB。
 - 所有提交都能完成网站生产构建。
 

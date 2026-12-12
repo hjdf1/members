@@ -17,6 +17,7 @@ export interface Assignment {
   status: AssignmentStatus;
   order: number;
   maxCharacters?: number;
+  submissionKind?: "repository";
   instructionsMarkdown: string;
   submissionCount: number;
 }
@@ -30,6 +31,9 @@ export interface Submission {
   submittedAt: string;
   path: string;
   bodyMarkdown: string;
+  repositoryName?: string;
+  repositoryUrl?: string;
+  pagesUrl?: string;
 }
 
 export interface SiteContent {

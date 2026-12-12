@@ -23,8 +23,6 @@ body:
       options:
         - label: 我的课题深度研究案例
           value: week-01-deep-research
-        - label: 数据分析小报告
-          value: week-02-analysis
     validations:
       required: true
 
@@ -67,7 +65,7 @@ body:
     id: essay
     attributes:
       label: 作业正文
-      description: 直接输入 Markdown 内容，不需要手动添加 front matter。第一份作业正文不超过 500 字。
+      description: 直接输入 Markdown 内容，不需要手动添加 front matter。正文不超过 500 字。
       placeholder: |
         ## 问题与探索
 

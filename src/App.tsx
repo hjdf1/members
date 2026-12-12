@@ -253,11 +253,18 @@ function App() {
     <div className="app-shell">
       <SiteHeader content={content} repositoryUrl={repositoryUrl} />
       {route.page === "submit" ? (
-        <SubmissionComposer
-          assignment={assignment}
-          submissions={content.submissions}
-          repositoryUrl={repositoryUrl}
-        />
+        assignment?.submissionKind === "repository" ? (
+          <LearningNotesComposer
+            assignment={assignment}
+            repositoryUrl={repositoryUrl}
+          />
+        ) : (
+          <SubmissionComposer
+            assignment={assignment}
+            submissions={content.submissions}
+            repositoryUrl={repositoryUrl}
+          />
+        )
       ) : route.page === "assignment" ? (
         <AssignmentPage
           assignment={assignment}
@@ -633,7 +640,11 @@ function AssignmentPage({
     (submission) => submission.assignment === assignment.id,
   );
   const open = isAssignmentOpen(assignment);
+  const isProjectSubmission = assignment.submissionKind === "repository";
   const pathHint = `submissions/<你的GitHub用户名>/${assignment.id}.md`;
+  const issueTemplate = isProjectSubmission
+    ? LEARNING_NOTES_ISSUE_TEMPLATE
+    : "homework-submission.yml";
 
   return (
     <main className="assignment-page">
@@ -708,20 +719,24 @@ function AssignmentPage({
             )}
           </div>
           <div className="submit-card">
-            <span>零命令行提交</span>
-            <p>在线填写、实时检查，再跳到 GitHub 网页编辑器。</p>
+            <span>{isProjectSubmission ? "项目信息登记" : "零命令行提交"}</span>
+            <p>
+              {isProjectSubmission
+                ? "实时核对用户名、仓库名称和两个公开链接，再生成 Issue。"
+                : "在线填写、实时检查，再跳到 GitHub 网页编辑器。"}
+            </p>
             <a className="submit-card-primary" href={`#/submit/${assignment.id}`}>
-              在线填写并提交
+              {isProjectSubmission ? "在线登记项目" : "在线填写并提交"}
               <Icon name="arrow" size={16} />
             </a>
-            <code>{pathHint}</code>
+            <code>{isProjectSubmission ? "Issue → 自动校验 → 提交 PR" : pathHint}</code>
             <a
               className="submit-card-secondary"
-              href={`${repositoryUrl}/issues/new?template=homework-submission.yml`}
+              href={`${repositoryUrl}/issues/new?template=${issueTemplate}`}
               target="_blank"
               rel="noreferrer"
             >
-              不想操作文件？用 Issue 提交
+              {isProjectSubmission ? "直接使用项目登记 Issue" : "不想操作文件？用 Issue 提交"}
               <Icon name="arrow" size={14} />
             </a>
           </div>
@@ -732,7 +747,14 @@ function AssignmentPage({
 }
 
 const GITHUB_USERNAME_PATTERN = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
+const REPOSITORY_NAME_PATTERN = /^[a-z\d][a-z\d._-]{0,99}$/i;
 const STUDENT_ID_PATTERN = /^2026\d{9}$/;
+type RepositoryLookupStatus =
+  | "idle"
+  | "checking"
+  | "found"
+  | "not-found"
+  | "unavailable";
 const DRAFT_INTRO = `## 研究问题
 
 ## 检索与核验
@@ -740,6 +762,146 @@ const DRAFT_INTRO = `## 研究问题
 ## 关键发现与课题启示
 
 `;
+const LEARNING_NOTES_ISSUE_TEMPLATE = "learning-notes-project.yml";
+
+function parseGitHubRepositoryUrl(value: string) {
+  try {
+    const url = new URL(value.trim());
+    if (
+      url.protocol !== "https:"
+      || !["github.com", "www.github.com"].includes(url.hostname.toLowerCase())
+      || url.username
+      || url.password
+      || url.search
+      || url.hash
+    ) {
+      return null;
+    }
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length !== 2) {
+      return null;
+    }
+    const github = decodeURIComponent(parts[0]);
+    const repositoryName = decodeURIComponent(parts[1]).replace(/\.git$/iu, "");
+    if (!GITHUB_USERNAME_PATTERN.test(github) || !REPOSITORY_NAME_PATTERN.test(repositoryName)) {
+      return null;
+    }
+    return { github, repositoryName };
+  } catch {
+    return null;
+  }
+}
+
+function isGitHubPagesProjectUrl(value: string, github: string, repositoryName: string) {
+  if (!GITHUB_USERNAME_PATTERN.test(github) || !REPOSITORY_NAME_PATTERN.test(repositoryName)) {
+    return false;
+  }
+  try {
+    const url = new URL(value.trim());
+    if (
+      url.protocol !== "https:"
+      || url.hostname.toLowerCase() !== `${github.toLowerCase()}.github.io`
+      || url.username
+      || url.password
+    ) {
+      return false;
+    }
+    const [firstPath] = url.pathname.split("/").filter(Boolean);
+    return Boolean(firstPath)
+      && decodeURIComponent(firstPath).toLowerCase() === repositoryName.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function repositoryLinkHint(
+  value: string,
+  github: string,
+  repositoryName: string,
+  lookupStatus: RepositoryLookupStatus,
+) {
+  const format = "正确格式：https://github.com/<GitHub用户名>/<仓库名称>";
+  const normalizedValue = value.trim();
+  if (!normalizedValue) {
+    return format;
+  }
+
+  const coordinates = parseGitHubRepositoryUrl(normalizedValue);
+  if (!coordinates) {
+    return `${format}。您提交的链接格式不正确。`;
+  }
+
+  const mismatches = [];
+  if (github && coordinates.github.toLowerCase() !== github.toLowerCase()) {
+    mismatches.push("<GitHub用户名>");
+  }
+  if (
+    repositoryName
+    && coordinates.repositoryName.toLowerCase() !== repositoryName.toLowerCase()
+  ) {
+    mismatches.push("<仓库名称>");
+  }
+  if (mismatches.length) {
+    return `${format}。您提交的链接中${mismatches.join("和")}与前面所填的不一致。`;
+  }
+  if (lookupStatus === "checking") {
+    return `${format}。正在核验仓库是否存在…`;
+  }
+  if (lookupStatus === "not-found") {
+    return `${format}。未找到该公开仓库，请检查用户名、仓库名称或仓库访问权限。`;
+  }
+  if (lookupStatus === "unavailable") {
+    return `${format}。暂时无法完成仓库存在性核验，请稍后重试。`;
+  }
+  if (lookupStatus === "found") {
+    return `${format}。仓库已确认存在且可公开访问。`;
+  }
+  return format;
+}
+
+function pagesLinkHint(value: string, github: string, repositoryName: string) {
+  const format = "正确格式：https://<GitHub用户名>.github.io/<仓库名称>/";
+  const normalizedValue = value.trim();
+  if (!normalizedValue) {
+    return format;
+  }
+
+  try {
+    const url = new URL(normalizedValue);
+    if (
+      url.protocol !== "https:"
+      || url.username
+      || url.password
+      || !url.hostname.toLowerCase().endsWith(".github.io")
+    ) {
+      return `${format}。您提交的链接格式不正确，请使用默认的 GitHub Pages 项目网址。`;
+    }
+
+    const mismatches = [];
+    const submittedGithub = url.hostname.toLowerCase().slice(0, -".github.io".length);
+    if (github && submittedGithub !== github.toLowerCase()) {
+      mismatches.push("<GitHub用户名>");
+    }
+
+    const [firstPath] = url.pathname.split("/").filter(Boolean);
+    if (!firstPath) {
+      return `${format}。您提交的链接格式不正确，缺少<仓库名称>路径。`;
+    }
+    if (
+      repositoryName
+      && decodeURIComponent(firstPath).toLowerCase() !== repositoryName.toLowerCase()
+    ) {
+      mismatches.push("<仓库名称>");
+    }
+
+    if (mismatches.length) {
+      return `${format}。您提交的链接中${mismatches.join("和")}与前面所填的不一致。`;
+    }
+    return format;
+  } catch {
+    return `${format}。您提交的链接格式不正确。`;
+  }
+}
 
 function countSubmissionCharacters(value: string) {
   const visibleText = value
@@ -800,6 +962,477 @@ function readDraft(assignmentId: string) {
   } catch {
     return {};
   }
+}
+
+function LearningNotesComposer({
+  assignment,
+  repositoryUrl,
+}: {
+  assignment: Assignment;
+  repositoryUrl: string;
+}) {
+  const draft = useMemo(
+    () => {
+      try {
+        const raw = localStorage.getItem(`d2rs:project-draft:${assignment.id}`);
+        return raw
+          ? (JSON.parse(raw) as {
+              github?: string;
+              repositoryName?: string;
+              repositoryUrl?: string;
+              pagesUrl?: string;
+              featureDescription?: string;
+            })
+          : {};
+      } catch {
+        return {};
+      }
+    },
+    [assignment.id],
+  );
+  const [github, setGithub] = useState(draft.github ?? "");
+  const [repositoryName, setRepositoryName] = useState(draft.repositoryName ?? "");
+  const [projectUrl, setProjectUrl] = useState(draft.repositoryUrl ?? "");
+  const [pagesUrl, setPagesUrl] = useState(draft.pagesUrl ?? "");
+  const [featureDescription, setFeatureDescription] = useState(
+    draft.featureDescription ?? "",
+  );
+  const [confirmed, setConfirmed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [repositoryLookupStatus, setRepositoryLookupStatus] =
+    useState<RepositoryLookupStatus>("idle");
+
+  useEffect(() => {
+    localStorage.setItem(
+      `d2rs:project-draft:${assignment.id}`,
+      JSON.stringify({
+        github,
+        repositoryName,
+        repositoryUrl: projectUrl,
+        pagesUrl,
+        featureDescription,
+      }),
+    );
+  }, [assignment.id, github, repositoryName, projectUrl, pagesUrl, featureDescription]);
+
+  const normalizedGithub = github.trim();
+  const normalizedRepositoryName = repositoryName.trim();
+  const normalizedProjectUrl = projectUrl.trim();
+  const normalizedPagesUrl = pagesUrl.trim();
+  const usernameValid = GITHUB_USERNAME_PATTERN.test(normalizedGithub);
+  const repositoryNameValid = REPOSITORY_NAME_PATTERN.test(normalizedRepositoryName);
+  const repositoryCoordinates = parseGitHubRepositoryUrl(normalizedProjectUrl);
+  const repositoryLinkMatchesFields = Boolean(
+    repositoryCoordinates
+    && repositoryCoordinates.github.toLowerCase() === normalizedGithub.toLowerCase()
+    && repositoryCoordinates.repositoryName.toLowerCase()
+      === normalizedRepositoryName.toLowerCase(),
+  );
+  const repositoryUrlValid =
+    repositoryLinkMatchesFields && repositoryLookupStatus === "found";
+
+  useEffect(() => {
+    if (!repositoryCoordinates || !repositoryLinkMatchesFields) {
+      setRepositoryLookupStatus("idle");
+      return;
+    }
+
+    const controller = new AbortController();
+    setRepositoryLookupStatus("checking");
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(repositoryCoordinates.github)}/${
+            encodeURIComponent(repositoryCoordinates.repositoryName)
+          }`,
+          {
+            headers: {
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+            },
+            signal: controller.signal,
+          },
+        );
+        if (response.status === 404) {
+          setRepositoryLookupStatus("not-found");
+          return;
+        }
+        if (!response.ok) {
+          setRepositoryLookupStatus("unavailable");
+          return;
+        }
+        const repositoryInfo = await response.json() as { private?: boolean };
+        setRepositoryLookupStatus(repositoryInfo.private ? "not-found" : "found");
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          return;
+        }
+        setRepositoryLookupStatus("unavailable");
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    normalizedGithub,
+    normalizedRepositoryName,
+    repositoryCoordinates?.github,
+    repositoryCoordinates?.repositoryName,
+    repositoryLinkMatchesFields,
+  ]);
+
+  const pagesUrlValid = isGitHubPagesProjectUrl(
+    normalizedPagesUrl,
+    normalizedGithub,
+    normalizedRepositoryName,
+  );
+  const projectUrlHint = repositoryLinkHint(
+    normalizedProjectUrl,
+    normalizedGithub,
+    normalizedRepositoryName,
+    repositoryLookupStatus,
+  );
+  const pagesUrlHint = pagesLinkHint(
+    normalizedPagesUrl,
+    normalizedGithub,
+    normalizedRepositoryName,
+  );
+  const featureCharacters = countSubmissionCharacters(featureDescription);
+  const featureValid = featureCharacters >= 20 && featureCharacters <= 2000;
+  const valid =
+    usernameValid
+    && repositoryNameValid
+    && repositoryUrlValid
+    && pagesUrlValid
+    && featureValid
+    && confirmed;
+
+  const issueTitle = `[学习笔记] ${normalizedGithub || "GitHub用户名"} / ${
+    normalizedRepositoryName || "仓库名称"
+  }`;
+  const issueBody = [
+    "### GitHub 用户名",
+    "",
+    normalizedGithub,
+    "",
+    "### 仓库名称",
+    "",
+    normalizedRepositoryName,
+    "",
+    "### 仓库链接",
+    "",
+    normalizedProjectUrl,
+    "",
+    "### 公开访问链接",
+    "",
+    normalizedPagesUrl,
+    "",
+    "### 特色说明",
+    "",
+    featureDescription.trim(),
+    "",
+    "### 提交前确认",
+    "",
+    "- [x] 我确认仓库和 Pages 页面均为公开访问，且链接中的用户名和仓库名称正确。",
+    "- [x] 我了解校验通过后系统会创建 Pull Request，最终是否合并由教师审核决定。",
+  ].join("\n");
+  const issueUrl = `${repositoryUrl}/issues/new?template=${LEARNING_NOTES_ISSUE_TEMPLATE}`
+    + `&title=${encodeURIComponent(issueTitle)}`
+    + `&body=${encodeURIComponent(issueBody)}`
+    + `&labels=learning-notes-project`;
+
+  const copyIssueBody = async () => {
+    try {
+      await navigator.clipboard.writeText(issueBody);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const checks = [
+    {
+      label: "GitHub 用户名与提交账户",
+      detail: usernameValid
+        ? `填写为 @${normalizedGithub}；提交后核对当前 Issue 作者`
+        : "填写创建 Issue 的 GitHub 用户名，不需要写 @",
+      complete: usernameValid,
+    },
+    {
+      label: "仓库名称",
+      detail: repositoryNameValid
+        ? normalizedRepositoryName
+        : "只填写仓库名，例如 ai-learning-notes",
+      complete: repositoryNameValid,
+    },
+    {
+      label: "仓库链接匹配",
+      detail: repositoryLinkMatchesFields
+        ? "用户名与仓库名称一致"
+        : "应为 https://github.com/<用户名>/<仓库名称>",
+      complete: repositoryLinkMatchesFields,
+    },
+    {
+      label: "仓库存在性",
+      detail:
+        repositoryLookupStatus === "checking"
+          ? "正在向 GitHub 核验…"
+          : repositoryLookupStatus === "found"
+            ? "仓库存在且可公开访问"
+            : repositoryLookupStatus === "not-found"
+              ? "未找到公开仓库，请检查用户名和仓库名"
+              : repositoryLookupStatus === "unavailable"
+                ? "暂时无法核验，请稍后重试"
+                : "链接匹配后自动核验",
+      complete: repositoryLookupStatus === "found",
+    },
+    {
+      label: "Pages 链接匹配",
+      detail: pagesUrlValid
+        ? "项目网址与用户名、仓库名称一致"
+        : "应为 https://<用户名>.github.io/<仓库名称>/",
+      complete: pagesUrlValid,
+    },
+    {
+      label: "特色说明",
+      detail: featureValid
+        ? `${featureCharacters}/2000 字`
+        : featureCharacters > 2000
+          ? `已写 ${featureCharacters} 字，超过上限`
+          : "至少填写 20 个有效字符",
+      complete: featureValid,
+    },
+    {
+      label: "公开提交确认",
+      detail: confirmed ? "已确认可以创建公开 Issue" : "请确认公开访问和审核流程",
+      complete: confirmed,
+    },
+  ];
+  const completedChecks = checks.filter((check) => check.complete).length;
+
+  return (
+    <main className="composer-page">
+      <div className="composer-heading">
+        <a className="back-link" href={`#/assignment/${assignment.id}`}>
+          <span>←</span>
+          返回作业说明
+        </a>
+        <div className="composer-title-row">
+          <div>
+            <p className="section-kicker">PROJECT REGISTRY</p>
+            <h1>登记学习笔记项目</h1>
+            <p>先核对仓库和 GitHub Pages 地址，校验通过后会生成预填 Issue。</p>
+          </div>
+          <div className="composer-progress">
+            <strong>{completedChecks}/{checks.length}</strong>
+            <span>检查项完成</span>
+          </div>
+        </div>
+        <div className="composer-assignment">
+          <span>当前作业</span>
+          <strong>{assignment.title}</strong>
+          <small>{formatDate(assignment.due)} 截止</small>
+        </div>
+      </div>
+
+      <div className="composer-layout">
+        <section className="composer-editor">
+          <div className="composer-section-head">
+            <div>
+              <span>01</span>
+              <h2>项目信息</h2>
+            </div>
+            <small>草稿自动保存在当前浏览器</small>
+          </div>
+
+          <div className="composer-fields two-columns">
+            <label className="composer-field">
+              <span>GitHub 用户名</span>
+              <input
+                value={github}
+                onChange={(event) => setGithub(event.target.value)}
+                placeholder="例如 octocat"
+                autoComplete="username"
+                spellCheck={false}
+                maxLength={39}
+              />
+              <small>创建 Issue 后，系统会核对它是否与当前登录的 GitHub 账户一致。</small>
+            </label>
+            <label className="composer-field">
+              <span>仓库名称</span>
+              <input
+                value={repositoryName}
+                onChange={(event) => setRepositoryName(event.target.value)}
+                placeholder="例如 ai-learning-notes"
+                spellCheck={false}
+                maxLength={100}
+              />
+              <small>只填写仓库名，不包含用户名或域名。</small>
+            </label>
+          </div>
+
+          <label className="composer-field">
+            <span>仓库链接</span>
+            <input
+              value={projectUrl}
+              onChange={(event) => setProjectUrl(event.target.value)}
+              placeholder="https://github.com/<GitHub用户名>/<仓库名称>"
+              inputMode="url"
+              spellCheck={false}
+            />
+            <small className={normalizedProjectUrl && !repositoryUrlValid ? "field-error" : ""}>
+              {projectUrlHint}
+            </small>
+          </label>
+
+          <label className="composer-field">
+            <span>公开访问链接（GitHub Pages）</span>
+            <input
+              value={pagesUrl}
+              onChange={(event) => setPagesUrl(event.target.value)}
+              placeholder="https://<GitHub用户名>.github.io/<仓库名称>/"
+              inputMode="url"
+              spellCheck={false}
+            />
+            <small className={normalizedPagesUrl && !pagesUrlValid ? "field-error" : ""}>
+              {pagesUrlHint}
+            </small>
+          </label>
+
+          <label className="composer-field body-field">
+            <span>特色说明</span>
+            <textarea
+              className="project-feature-field"
+              value={featureDescription}
+              onChange={(event) => setFeatureDescription(event.target.value)}
+              placeholder="介绍笔记内容、组织方式、技术实现或最值得展示的特色。"
+            />
+            <small className={featureCharacters > 2000 ? "field-error" : ""}>
+              {featureCharacters}/2000 字，至少 20 个有效字符
+            </small>
+          </label>
+
+          <label className="public-confirm">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+            />
+            <span>
+              我确认仓库和 Pages 页面均可公开访问，并了解 Issue 内容会公开显示。
+            </span>
+          </label>
+        </section>
+
+        <aside className="composer-side">
+          <div className="live-check-card">
+            <div className="composer-section-head compact">
+              <div>
+                <span>02</span>
+                <h2>链接与信息检查</h2>
+              </div>
+              <b className={valid ? "check-ready" : ""}>{valid ? "可以提交" : "还需完善"}</b>
+            </div>
+            <ul className="live-checks">
+              {checks.map((check) => (
+                <li key={check.label} className={check.complete ? "complete" : ""}>
+                  <span className="live-check-icon">
+                    {check.complete ? <Icon name="check" size={13} strokeWidth={2.5} /> : "·"}
+                  </span>
+                  <div>
+                    <strong>{check.label}</strong>
+                    <small>{check.detail}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="file-path-card">
+              <span>提交结果</span>
+              <code>Issue → 校验 → 提交记录 → Pull Request</code>
+            </div>
+            {valid ? (
+              <a
+                className="button button-primary publish-button"
+                href={issueUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                生成并提交 Issue
+                <Icon name="arrow" size={17} />
+              </a>
+            ) : (
+              <span className="button publish-button disabled">完成检查后继续</span>
+            )}
+            <div className="composer-secondary-actions single-action">
+              <button onClick={copyIssueBody}>{copied ? "已复制" : "复制 Issue 内容"}</button>
+            </div>
+          </div>
+
+          <div className="github-steps-card">
+            <span>打开 GitHub 后</span>
+            <ol>
+              <li>核对自动带入的项目信息</li>
+              <li>点击 <strong>Create issue</strong></li>
+              <li>等待机器人校验并生成 PR</li>
+            </ol>
+            <p>如果字段未自动带入，可粘贴已复制的 Issue 内容。</p>
+          </div>
+
+          <div className="issue-fallback-card">
+            <Icon name="github" size={21} />
+            <div>
+              <strong>需要先登记课程成员？</strong>
+              <p>系统会从你的成员登记或已有提交中读取学号和公开姓名。</p>
+              <a
+                href={`${repositoryUrl}/issues/new?template=student-registration.yml`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                打开成员登记
+                <Icon name="arrow" size={14} />
+              </a>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <section className="composer-preview-section">
+        <div className="composer-section-head">
+          <div>
+            <span>03</span>
+            <h2>项目预览</h2>
+          </div>
+          <small>教师审核合并后会显示在作业网站</small>
+        </div>
+        <div className="preview-paper project-preview">
+          <div className="preview-meta">
+            <span className="avatar">{normalizedGithub.slice(0, 1).toUpperCase() || "?"}</span>
+            <div>
+              <strong>{normalizedRepositoryName || "仓库名称"}</strong>
+              <small>@{normalizedGithub || "github-username"}</small>
+            </div>
+          </div>
+          <h2>{normalizedRepositoryName || "人工智能应用学习笔记"}</h2>
+          <div className="project-links">
+            <span>仓库</span>
+            <code>{normalizedProjectUrl || "https://github.com/<用户名>/<仓库名称>"}</code>
+            <span>公开访问</span>
+            <code>{normalizedPagesUrl || "https://<用户名>.github.io/<仓库名称>/"}</code>
+          </div>
+          <Markdown
+            source={
+              featureValid
+                ? featureDescription
+                : "填写仓库名称、两个匹配的公开链接和至少 20 字的特色说明后，这里会显示项目摘要。"
+            }
+          />
+        </div>
+      </section>
+    </main>
+  );
 }
 
 function SubmissionComposer({
